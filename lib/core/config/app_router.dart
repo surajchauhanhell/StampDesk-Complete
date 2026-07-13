@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +12,7 @@ import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/shared/providers/app_providers.dart';
 import '../../features/stamp/presentation/signature_screen.dart';
 import '../../features/stamp/presentation/stamps_screen.dart';
+import '../utils/platform_utils.dart';
 import '../widgets/responsive_scaffold.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -92,7 +94,10 @@ final routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
-CustomTransitionPage<void> _fade(GoRouterState state, Widget child) {
+Page<void> _fade(GoRouterState state, Widget child) {
+  if (PlatformUtils.isIOS) {
+    return CupertinoPage<void>(key: state.pageKey, child: child);
+  }
   return CustomTransitionPage<void>(
     key: state.pageKey,
     child: child,
@@ -102,7 +107,10 @@ CustomTransitionPage<void> _fade(GoRouterState state, Widget child) {
   );
 }
 
-CustomTransitionPage<void> _slide(GoRouterState state, Widget child) {
+Page<void> _slide(GoRouterState state, Widget child) {
+  if (PlatformUtils.isIOS) {
+    return CupertinoPage<void>(key: state.pageKey, child: child);
+  }
   return CustomTransitionPage<void>(
     key: state.pageKey,
     child: child,

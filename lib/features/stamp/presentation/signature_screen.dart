@@ -1,12 +1,14 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/utils/snackbars.dart';
+import '../../../core/widgets/adaptive_scaffold.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../shared/providers/app_providers.dart';
 
@@ -17,23 +19,28 @@ class SignatureScreen extends ConsumerStatefulWidget {
   ConsumerState<SignatureScreen> createState() => _SignatureScreenState();
 }
 
+class _StrokePoint {
+  const _StrokePoint(this.offset, this.pressure);
+  final Offset offset;
+  final double pressure;
+}
+
 class _SignatureScreenState extends ConsumerState<SignatureScreen> {
   final _boundaryKey = GlobalKey();
-  final _points = <Offset?>[];
+  final _points = <_StrokePoint?>[];
   Color _color = Colors.black;
   double _strokeWidth = 4;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
+    return AdaptiveScaffold(
+      title: const Text('Draw Signature'),
+      leading: IconButton(
           tooltip: 'Back',
           onPressed: () => context.go('/stamps'),
           icon: const Icon(Icons.arrow_back_rounded),
         ),
-        title: const Text('Draw Signature'),
         actions: [
           IconButton(
             tooltip: 'Clear',
@@ -42,12 +49,11 @@ class _SignatureScreenState extends ConsumerState<SignatureScreen> {
           ),
           IconButton.filled(
             tooltip: 'Save',
-            onPressed: _points.whereType<Offset>().isEmpty ? null : () => _save(context),
+            onPressed: _points.whereType<_StrokePoint>().isEmpty ? null : () => _save(context),
             icon: const Icon(Icons.check_rounded),
           ),
           const SizedBox(width: 12),
         ],
-      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(20),
@@ -63,10 +69,11 @@ class _SignatureScreenState extends ConsumerState<SignatureScreen> {
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(16),
-                    child: GestureDetector(
-                      onPanStart: (details) => _addPoint(details.localPosition),
-                      onPanUpdate: (details) => _addPoint(details.localPosition),
-                      onPanEnd: (_) => _addPoint(null),
+                    child: Listener(
+                      onPointerDown: (event) => _addPoint(event),
+                      onPointerMove: (event) => _addPoint(event),
+                      onPointerUp: (_) => _endStroke(),
+                      onPointerCancel: (_) => _endStroke(),
                       child: RepaintBoundary(
                         key: _boundaryKey,
                         child: CustomPaint(
@@ -127,8 +134,14 @@ class _SignatureScreenState extends ConsumerState<SignatureScreen> {
     );
   }
 
-  void _addPoint(Offset? point) {
-    setState(() => _points.add(point));
+  void _addPoint(PointerEvent event) {
+    if (event.kind == PointerDeviceKind.mouse && !event.down) return;
+    final pressure = event.kind == PointerDeviceKind.stylus ? event.pressure.clamp(0.2, 2.0) : 1.0;
+    setState(() => _points.add(_StrokePoint(event.localPosition, pressure)));
+  }
+
+  void _endStroke() {
+    setState(() => _points.add(null));
   }
 
   Future<void> _save(BuildContext context) async {
@@ -152,11 +165,11 @@ class _SignatureScreenState extends ConsumerState<SignatureScreen> {
 }
 
 class _SignaturePainter extends CustomPainter {
-  const _SignaturePainter(this.points, this.color, this.strokeWidth);
+  const _SignaturePainter(this.points, this.color, this.baseStrokeWidth);
 
-  final List<Offset?> points;
+  final List<_StrokePoint?> points;
   final Color color;
-  final double strokeWidth;
+  final double baseStrokeWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -165,19 +178,20 @@ class _SignaturePainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
+      ..strokeWidth = baseStrokeWidth;
 
     for (var i = 0; i < points.length - 1; i++) {
       final current = points[i];
       final next = points[i + 1];
       if (current != null && next != null) {
-        canvas.drawLine(current, next, paint);
+        paint.strokeWidth = baseStrokeWidth * current.pressure;
+        canvas.drawLine(current.offset, next.offset, paint);
       }
     }
   }
 
   @override
   bool shouldRepaint(covariant _SignaturePainter oldDelegate) {
-    return oldDelegate.points != points || oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
+    return oldDelegate.points != points || oldDelegate.color != color || oldDelegate.baseStrokeWidth != baseStrokeWidth;
   }
 }

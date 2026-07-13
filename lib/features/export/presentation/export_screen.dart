@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/utils/snackbars.dart';
+import '../../../core/widgets/adaptive_scaffold.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../shared/models/document_record.dart';
@@ -36,9 +37,9 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
   Widget build(BuildContext context) {
     final document = _document(ref.watch(documentsControllerProvider));
     if (document == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Export')),
-        body: const EmptyState(
+      return const AdaptiveScaffold(
+        title: Text('Export'),
+        body: EmptyState(
           icon: Icons.error_outline_rounded,
           title: 'Document not found',
           message: 'The local file record is missing.',
@@ -52,14 +53,12 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
     final items = ref.watch(editorItemsProvider(document.id));
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Export PDF'),
-        leading: IconButton(
-          tooltip: 'Back',
-          onPressed: () => context.go('/editor/${document.id}'),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
+    return AdaptiveScaffold(
+      title: const Text('Export PDF'),
+      leading: IconButton(
+        tooltip: 'Back',
+        onPressed: () => context.go('/editor/${document.id}'),
+        icon: const Icon(Icons.arrow_back_rounded),
       ),
       body: SafeArea(
         child: ListView(
@@ -168,7 +167,11 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
       await ref.read(documentsControllerProvider.notifier).markExported(document.id, path);
       if (!context.mounted) return;
       setState(() => _exportedPath = path);
-      showAppSnackBar(context, 'Exported to $path');
+      if (Platform.isIOS || Platform.isAndroid) {
+        _share(context);
+      } else {
+        showAppSnackBar(context, 'Exported to $path');
+      }
     } catch (error) {
       if (context.mounted) showAppSnackBar(context, 'Export failed: $error');
     } finally {

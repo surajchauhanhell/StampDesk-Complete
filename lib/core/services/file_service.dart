@@ -240,6 +240,10 @@ class FileService {
   }
 
   Future<File?> exportFile(String name, {String? defaultExt, List<String>? allowedExtensions}) async {
+    if (Platform.isIOS || Platform.isAndroid) {
+      final directory = await getTemporaryDirectory();
+      return File(p.join(directory.path, _safeFileName(name)));
+    }
     final downloads = await getDownloadsDirectory();
     final directory = downloads ?? await _ensureSubdirectory('exports');
     

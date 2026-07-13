@@ -50,6 +50,7 @@ dependencies:
   window_manager: ^0.5.2
   desktop_drop: ^0.7.1
   windows_single_instance: ^1.2.0
+  receive_sharing_intent: ^1.9.0
 
 dev_dependencies:
   flutter_test:

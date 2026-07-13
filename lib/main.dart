@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:windows_single_instance/windows_single_instance.dart';
 
@@ -73,11 +74,50 @@ Future<void> _handleExternalFile(String path) async {
   }
 }
 
-class StampDeskApp extends ConsumerWidget {
+class StampDeskApp extends ConsumerStatefulWidget {
   const StampDeskApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<StampDeskApp> createState() => _StampDeskAppState();
+}
+
+class _StampDeskAppState extends ConsumerState<StampDeskApp> {
+  StreamSubscription? _intentSub;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
+      _initSharingIntent();
+    }
+  }
+
+  void _initSharingIntent() {
+    _intentSub = ReceiveSharingIntent.instance.getMediaStream().listen((List<SharedMediaFile> value) {
+      if (value.isNotEmpty) {
+        _handleExternalFile(value.first.path);
+      }
+    }, onError: (err) {
+      debugPrint("getIntentDataStream error: $err");
+    });
+
+    ReceiveSharingIntent.instance.getInitialMedia().then((List<SharedMediaFile> value) {
+      if (value.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _handleExternalFile(value.first.path);
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _intentSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
     final settings = ref.watch(settingsControllerProvider);
     final documents = ref.watch(documentsControllerProvider);

@@ -1,5 +1,8 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+
+import '../utils/platform_utils.dart';
 
 class ResponsiveScaffold extends StatelessWidget {
   const ResponsiveScaffold({
@@ -26,8 +29,8 @@ class ResponsiveScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final isDesktop = width >= 1000;
-    final isTablet = width >= 600 && width < 1000;
+    final isDesktop = width >= 1000 && !PlatformUtils.isIOS;
+    final isTablet = width >= 600 || (PlatformUtils.isIOS && PlatformUtils.isIPad(context));
     final selectedIndex = _index;
 
     if (isDesktop) {
@@ -81,6 +84,30 @@ class ResponsiveScaffold extends StatelessWidget {
             const VerticalDivider(width: 1),
             Expanded(child: child),
           ],
+        ),
+      );
+    }
+
+    if (PlatformUtils.isIOS) {
+      return CupertinoPageScaffold(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              Expanded(child: child),
+              CupertinoTabBar(
+                currentIndex: selectedIndex,
+                onTap: (index) => context.go(_destinations[index].path),
+                items: [
+                  for (final destination in _destinations)
+                    BottomNavigationBarItem(
+                      icon: Icon(destination.icon),
+                      label: destination.label,
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
       );
     }

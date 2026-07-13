@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_constants.dart';
+import '../../../core/widgets/adaptive_scaffold.dart';
 import '../../../core/widgets/brand_mark.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../shared/providers/app_providers.dart';
@@ -15,7 +16,7 @@ class OnboardingScreen extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
+    return AdaptiveScaffold(
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {

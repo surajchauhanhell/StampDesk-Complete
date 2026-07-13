@@ -13,6 +13,7 @@ import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/snackbars.dart';
+import '../../../core/widgets/adaptive_scaffold.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../shared/models/document_record.dart';
@@ -153,9 +154,9 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> with WindowLi
       if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
         windowManager.setTitle('StampDesk');
       }
-      return Scaffold(
-        appBar: AppBar(title: const Text('PDF Editor')),
-        body: const EmptyState(
+      return const AdaptiveScaffold(
+        title: Text('PDF Editor'),
+        body: EmptyState(
           icon: Icons.error_outline_rounded,
           title: 'Document not found',
           message: 'The local record for this file is missing.',
@@ -170,14 +171,13 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> with WindowLi
     final items = ref.watch(editorItemsProvider(document.id));
     final selected = _selectedItem(items);
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back',
-          onPressed: () => context.go('/documents'),
-          icon: const Icon(Icons.arrow_back_rounded),
-        ),
-        title: Column(
+    return AdaptiveScaffold(
+      leading: IconButton(
+        tooltip: 'Back',
+        onPressed: () => context.go('/documents'),
+        icon: const Icon(Icons.arrow_back_rounded),
+      ),
+      title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(document.name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -210,8 +210,7 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> with WindowLi
           ),
           const SizedBox(width: 8),
         ],
-      ),
-      body: SafeArea(
+        body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 960;
