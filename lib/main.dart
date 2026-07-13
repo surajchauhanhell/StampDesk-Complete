@@ -12,7 +12,7 @@ import 'package:windows_single_instance/windows_single_instance.dart';
 import 'core/config/app_bootstrap.dart';
 import 'core/config/app_router.dart';
 import 'core/theme/app_theme.dart';
-import 'features/shared/models/document_record.dart';
+
 import 'features/shared/providers/app_providers.dart';
 
 final globalContainer = ProviderContainer();

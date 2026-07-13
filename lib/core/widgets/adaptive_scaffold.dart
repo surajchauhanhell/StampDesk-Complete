@@ -30,7 +30,7 @@ class AdaptiveScaffold extends StatelessWidget {
         backgroundColor: backgroundColor ?? Theme.of(context).scaffoldBackgroundColor,
         navigationBar: title != null
             ? CupertinoNavigationBar(
-                backgroundColor: Theme.of(context).appBarTheme.backgroundColor?.withOpacity(0.8),
+                backgroundColor: Theme.of(context).appBarTheme.backgroundColor?.withValues(alpha: 0.8),
                 middle: DefaultTextStyle(
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurface,

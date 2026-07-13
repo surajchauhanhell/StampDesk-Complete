@@ -206,10 +206,11 @@ class SettingsScreen extends ConsumerWidget {
 
   Future<void> _restore(BuildContext context, WidgetRef ref) async {
     try {
-      final file = await FilePicker.pickFile(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
       );
+      final file = result?.files.first;
       if (file == null) return;
       final bytes = await _readPickedFileBytes(file);
       final decoded = jsonDecode(utf8.decode(bytes));
@@ -225,12 +226,9 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<List<int>> _readPickedFileBytes(PlatformFile file) async {
-    try {
-      return await file.readAsBytes();
-    } on StateError {
-      if (file.path == null) rethrow;
-      return File(file.path!).readAsBytes();
-    }
+    if (file.bytes != null) return file.bytes!;
+    if (file.path == null) throw StateError('File bytes and path are null');
+    return File(file.path!).readAsBytes();
   }
 
   void _showText(BuildContext context, String title, String message) {

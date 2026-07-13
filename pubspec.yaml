@@ -27,7 +27,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_riverpod: ^3.3.2
   go_router: ^17.3.0
-  file_picker: ^12.0.0-beta.7
+  file_picker: ^11.0.2
   image_picker: ^1.2.3
   syncfusion_flutter_pdf: ^34.1.30
   syncfusion_flutter_pdfviewer: ^34.1.30
@@ -51,6 +51,9 @@ dependencies:
   desktop_drop: ^0.7.1
   windows_single_instance: ^1.2.0
   receive_sharing_intent: ^1.9.0
+
+dependency_overrides:
+  win32: ^6.0.0
 
 dev_dependencies:
   flutter_test:

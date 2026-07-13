@@ -20,19 +20,21 @@ class FileService {
   final Uuid _uuid;
 
   Future<DocumentRecord?> pickDocument() async {
-    final file = await FilePicker.pickFile(
+    final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tiff'],
     );
+    final file = result?.files.first;
     if (file == null || file.path == null) return null;
     return importFile(file.path!);
   }
 
   Future<DocumentRecord?> pickPdf() async {
-    final file = await FilePicker.pickFile(
+    final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf'],
     );
+    final file = result?.files.first;
     if (file == null) return null;
 
     final bytes = await _platformFileBytes(file);
@@ -59,10 +61,11 @@ class FileService {
   }
 
   Future<DocumentRecord?> pickDocx() async {
-    final file = await FilePicker.pickFile(
+    final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['docx'],
     );
+    final file = result?.files.first;
     if (file == null) return null;
 
     final bytes = await _platformFileBytes(file);
@@ -92,10 +95,11 @@ class FileService {
   }
 
   Future<DocumentRecord?> pickImage() async {
-    final file = await FilePicker.pickFile(
+    final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg'],
     );
+    final file = result?.files.first;
     if (file == null) return null;
 
     final bytes = await _platformFileBytes(file);
@@ -185,10 +189,11 @@ class FileService {
   }
 
   Future<StampAsset?> pickStampImage({required String category}) async {
-    final file = await FilePicker.pickFile(
+    final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['png', 'jpg', 'jpeg'],
     );
+    final file = result?.files.first;
     if (file == null) return null;
 
     final bytes = await _platformFileBytes(file);
@@ -265,13 +270,9 @@ class FileService {
   }
 
   Future<Uint8List?> _platformFileBytes(PlatformFile file) async {
-    try {
-      return await file.readAsBytes();
-    } on StateError {
-      // Fall through to the cached path fallback used by older file_picker versions.
-    }
+    if (file.bytes != null) return file.bytes!;
     if (file.path == null) return null;
-    return File(file.path!).readAsBytes();
+    return await File(file.path!).readAsBytes();
   }
 
   Future<File> _documentFile(String id, String name) async {

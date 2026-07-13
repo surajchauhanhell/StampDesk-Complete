@@ -18,7 +18,7 @@ import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/glass_panel.dart';
 import '../../shared/models/document_record.dart';
 import '../../shared/models/editor_item.dart';
-import '../../shared/models/stamp_asset.dart';
+
 import '../../shared/providers/app_providers.dart';
 
 class PdfEditorScreen extends ConsumerStatefulWidget {
@@ -81,7 +81,7 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> with WindowLi
     setState(() => _hasUnsavedChanges = false);
     
     // Overwrite original if it exists
-    if (document.originalPath != null && File(document.originalPath!).existsSync()) {
+    if (File(document.originalPath).existsSync()) {
       try {
         final path = await ref.read(pdfExportServiceProvider).exportStampedPdf(
           documentRecord: document,
@@ -90,11 +90,11 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> with WindowLi
           fileName: null,
         );
         if (path != null) {
-           await File(path).copy(document.originalPath!);
-           showAppSnackBar(context, 'Saved to ${document.originalPath}');
+           await File(path).copy(document.originalPath);
+           if (mounted) showAppSnackBar(context, 'Saved to ${document.originalPath}');
         }
       } catch (e) {
-        showAppSnackBar(context, 'Save failed: $e');
+        if (mounted) showAppSnackBar(context, 'Save failed: $e');
       }
     } else {
       _handleSaveAs();
@@ -113,11 +113,11 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> with WindowLi
         fileName: document.name,
       );
       if (path != null) {
-        showAppSnackBar(context, 'Saved to $path');
+        if (mounted) showAppSnackBar(context, 'Saved to $path');
         setState(() => _hasUnsavedChanges = false);
       }
     } catch (e) {
-      showAppSnackBar(context, 'Save As failed: $e');
+      if (mounted) showAppSnackBar(context, 'Save As failed: $e');
     }
   }
 
@@ -224,14 +224,12 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> with WindowLi
               onSelect: (id) {
                 setState(() {
                   _selectedId = id;
-                  if (id != null) {
-                    final item = items.firstWhere((i) => i.id == id);
-                    _currentTool = switch (item.kind) {
-                      EditorItemKind.image => item.stampAssetId != null ? EditorTool.stamp : EditorTool.image,
-                      EditorItemKind.text => EditorTool.text,
-                      EditorItemKind.date => EditorTool.date,
-                    };
-                  }
+                  final item = items.firstWhere((i) => i.id == id);
+                  _currentTool = switch (item.kind) {
+                    EditorItemKind.image => item.stampAssetId != null ? EditorTool.stamp : EditorTool.image,
+                    EditorItemKind.text => EditorTool.text,
+                    EditorItemKind.date => EditorTool.date,
+                  };
                 });
               },
               onGestureStart: (item, point) => _beginItemGesture(document.id, item, point),
@@ -529,14 +527,7 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> with WindowLi
 
   String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
 
-  String _formatDate(String pattern) {
-    final now = DateTime.now();
-    return switch (pattern) {
-      'MM/DD/YYYY' => DateFormat('MM/dd/yyyy').format(now),
-      'YYYY-MM-DD' => DateFormat('yyyy-MM-dd').format(now),
-      _ => DateFormat('dd/MM/yyyy').format(now),
-    };
-  }
+
 }
 
 class _EditorViewer extends StatelessWidget {
@@ -1576,10 +1567,11 @@ class _ImagePanel extends ConsumerWidget {
         const SizedBox(height: 24),
         FilledButton.icon(
           onPressed: () async {
-            final file = await FilePicker.pickFile(
+            final result = await FilePicker.pickFiles(
               type: FileType.custom,
               allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
             );
+            final file = result?.files.first;
             if (file != null && file.path != null) {
               onAdd(EditorItem(
                 id: _newId(),
