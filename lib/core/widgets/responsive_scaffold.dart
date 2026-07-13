@@ -25,10 +25,40 @@ class ResponsiveScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final width = MediaQuery.sizeOf(context).width;
+    final isDesktop = width >= 1000;
+    final isTablet = width >= 600 && width < 1000;
     final selectedIndex = _index;
 
-    if (wide) {
+    if (isDesktop) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('StampDesk'),
+        ),
+        body: Row(
+          children: [
+            NavigationDrawer(
+              selectedIndex: selectedIndex,
+              onDestinationSelected: (index) => context.go(_destinations[index].path),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(28, 16, 16, 10),
+                  child: Text('Navigation', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                for (final destination in _destinations)
+                  NavigationDrawerDestination(
+                    icon: Icon(destination.icon),
+                    label: Text(destination.label),
+                  ),
+              ],
+            ),
+            Expanded(child: child),
+          ],
+        ),
+      );
+    }
+
+    if (isTablet) {
       return Scaffold(
         body: Row(
           children: [

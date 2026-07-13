@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,8 @@ import '../models/document_record.dart';
 import '../models/editor_item.dart';
 import '../models/stamp_asset.dart';
 import '../repositories/local_store.dart';
+
+final globalEventController = StreamController<String>.broadcast();
 
 final localStoreProvider = Provider<LocalStore>((ref) => LocalStore.instance);
 final fileServiceProvider = Provider<FileService>((ref) => FileService());
@@ -105,6 +108,22 @@ class DocumentsController extends Notifier<List<DocumentRecord>> {
 
   Future<DocumentRecord?> importDocx() async {
     final record = await ref.read(fileServiceProvider).pickDocx();
+    if (record == null) return null;
+    await ref.read(localStoreProvider).saveDocument(record);
+    state = ref.read(localStoreProvider).getDocuments();
+    return record;
+  }
+
+  Future<DocumentRecord?> importImage() async {
+    final record = await ref.read(fileServiceProvider).pickImage();
+    if (record == null) return null;
+    await ref.read(localStoreProvider).saveDocument(record);
+    state = ref.read(localStoreProvider).getDocuments();
+    return record;
+  }
+
+  Future<DocumentRecord?> importFile(String path) async {
+    final record = await ref.read(fileServiceProvider).importFile(path);
     if (record == null) return null;
     await ref.read(localStoreProvider).saveDocument(record);
     state = ref.read(localStoreProvider).getDocuments();

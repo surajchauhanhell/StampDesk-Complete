@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -36,8 +37,19 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     final filtered = _filtered(documents);
 
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
+      child: DropTarget(
+        onDragDone: (detail) async {
+          if (detail.files.isEmpty) return;
+          for (final file in detail.files) {
+            final document = await ref.read(documentsControllerProvider.notifier).importFile(file.path);
+            if (context.mounted && document != null) {
+              context.go('/editor/${document.id}');
+              break;
+            }
+          }
+        },
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
         children: [
           Row(
             children: [
@@ -57,6 +69,12 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
                 tooltip: 'Open DOCX',
                 onPressed: () => _importDocx(context),
                 icon: const Icon(Icons.article_rounded),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: 'Open Image',
+                onPressed: () => _importImage(context),
+                icon: const Icon(Icons.image_rounded),
               ),
             ],
           ),
@@ -119,6 +137,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
             ),
         ],
       ),
+      ),
     );
   }
 
@@ -151,6 +170,15 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       if (context.mounted && document != null) context.go('/editor/${document.id}');
     } catch (error) {
       if (context.mounted) showAppSnackBar(context, 'Could not convert DOCX: $error');
+    }
+  }
+
+  Future<void> _importImage(BuildContext context) async {
+    try {
+      final document = await ref.read(documentsControllerProvider.notifier).importImage();
+      if (context.mounted && document != null) context.go('/editor/${document.id}');
+    } catch (error) {
+      if (context.mounted) showAppSnackBar(context, 'Could not open image: $error');
     }
   }
 
@@ -255,7 +283,11 @@ class _DocumentCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Icon(
-                document.sourceType == 'docx' ? Icons.article_rounded : Icons.picture_as_pdf_rounded,
+                document.sourceType == 'docx' 
+                    ? Icons.article_rounded 
+                    : document.sourceType == 'image'
+                        ? Icons.image_rounded
+                        : Icons.picture_as_pdf_rounded,
                 color: scheme.primary,
               ),
             ),

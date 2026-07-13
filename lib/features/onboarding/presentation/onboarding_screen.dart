@@ -20,83 +20,78 @@ class OnboardingScreen extends ConsumerWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 780;
-            return CustomScrollView(
-              slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.all(24),
-                  sliver: SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Column(
-                      crossAxisAlignment: wide ? CrossAxisAlignment.center : CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 18),
-                        const Center(child: BrandMark(size: 84)),
-                        const SizedBox(height: 22),
-                        Center(
-                          child: Column(
-                            children: [
-                              Text(
-                                AppConstants.appName,
-                                style: textTheme.displaySmall?.copyWith(
-                                  fontWeight: FontWeight.w900,
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                AppConstants.tagline,
-                                style: textTheme.titleMedium?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
+            return Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: wide ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 18),
+                    const Center(child: BrandMark(size: 84)),
+                    const SizedBox(height: 22),
+                    Center(
+                      child: Column(
+                        children: [
+                          Text(
+                            AppConstants.appName,
+                            style: textTheme.displaySmall?.copyWith(
+                              fontWeight: FontWeight.w900,
+                              color: scheme.onSurface,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 32),
-                        GridView.count(
-                          crossAxisCount: wide ? 3 : 1,
-                          crossAxisSpacing: 16,
-                          mainAxisSpacing: 16,
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          childAspectRatio: wide ? 1.05 : 3.4,
-                          children: const [
-                            _OnboardingCard(
-                              icon: Icons.picture_as_pdf_rounded,
-                              title: 'Open files offline',
-                              message: 'Import PDF or DOCX files and keep working without an account or upload.',
+                          const SizedBox(height: 8),
+                          Text(
+                            AppConstants.tagline,
+                            style: textTheme.titleMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              fontWeight: FontWeight.w600,
                             ),
-                            _OnboardingCard(
-                              icon: Icons.approval_rounded,
-                              title: 'Stamp naturally',
-                              message: 'Drag, resize, rotate, duplicate, layer, and align stamps on each page.',
-                            ),
-                            _OnboardingCard(
-                              icon: Icons.ios_share_rounded,
-                              title: 'Export and share',
-                              message: 'Create high-quality stamped PDFs and send them through your device share sheet.',
-                            ),
-                          ],
-                        ),
-                        const Spacer(),
-                        const SizedBox(height: 28),
-                        Center(
-                          child: FilledButton.icon(
-                            icon: const Icon(Icons.arrow_forward_rounded),
-                            label: const Text('Start stamping'),
-                            onPressed: () async {
-                              await ref.read(settingsControllerProvider.notifier).completeOnboarding();
-                              if (context.mounted) context.go('/home');
-                            },
                           ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 32),
+                    GridView.count(
+                      crossAxisCount: wide ? 3 : 1,
+                      crossAxisSpacing: 16,
+                      mainAxisSpacing: 16,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      childAspectRatio: wide ? 1.05 : 3.4,
+                      children: const [
+                        _OnboardingCard(
+                          icon: Icons.picture_as_pdf_rounded,
+                          title: 'Open files offline',
+                          message: 'Import PDF or DOCX files and keep working without an account or upload.',
                         ),
-                        const SizedBox(height: 18),
+                        _OnboardingCard(
+                          icon: Icons.approval_rounded,
+                          title: 'Stamp naturally',
+                          message: 'Drag, resize, rotate, duplicate, layer, and align stamps on each page.',
+                        ),
+                        _OnboardingCard(
+                          icon: Icons.ios_share_rounded,
+                          title: 'Export and share',
+                          message: 'Create high-quality stamped PDFs and send them through your device share sheet.',
+                        ),
                       ],
                     ),
-                  ),
+                    const SizedBox(height: 48),
+                    Center(
+                      child: FilledButton.icon(
+                        icon: const Icon(Icons.arrow_forward_rounded),
+                        label: const Text('Start stamping'),
+                        onPressed: () async {
+                          await ref.read(settingsControllerProvider.notifier).completeOnboarding();
+                          if (context.mounted) context.go('/home');
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
                 ),
-              ],
+              ),
             );
           },
         ),

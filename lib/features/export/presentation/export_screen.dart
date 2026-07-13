@@ -161,10 +161,14 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
             fileName: _fileNameController.text,
             compressed: _compressed,
           );
+      if (path == null) {
+        if (mounted) setState(() => _exporting = false);
+        return; // User canceled the native dialog
+      }
       await ref.read(documentsControllerProvider.notifier).markExported(document.id, path);
       if (!context.mounted) return;
       setState(() => _exportedPath = path);
-      showAppSnackBar(context, 'Exported PDF');
+      showAppSnackBar(context, 'Exported to $path');
     } catch (error) {
       if (context.mounted) showAppSnackBar(context, 'Export failed: $error');
     } finally {

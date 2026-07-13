@@ -196,10 +196,11 @@ class SettingsScreen extends ConsumerWidget {
     try {
       final json = const JsonEncoder.withIndent('  ').convert(ref.read(localStoreProvider).exportData());
       final file = await ref.read(fileServiceProvider).exportFile('stampdesk_backup.json');
-      await file.writeAsString(json, flush: true);
+      if (file == null) return;
+      await file.writeAsString(json);
       if (context.mounted) showAppSnackBar(context, 'Backup saved to ${file.path}');
-    } catch (error) {
-      if (context.mounted) showAppSnackBar(context, 'Backup failed: $error');
+    } catch (e) {
+      if (context.mounted) showAppSnackBar(context, 'Export failed: $e');
     }
   }
 

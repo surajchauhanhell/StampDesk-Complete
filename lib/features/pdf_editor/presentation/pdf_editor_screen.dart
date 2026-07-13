@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:window_manager/window_manager.dart';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -25,31 +29,130 @@ class PdfEditorScreen extends ConsumerStatefulWidget {
   ConsumerState<PdfEditorScreen> createState() => _PdfEditorScreenState();
 }
 
-class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> {
+enum EditorTool { none, stamp, text, image, date, signature, shape }
+
+class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> with WindowListener {
   late final PdfViewerController _pdfController;
   final _undoStack = <List<EditorItem>>[];
   final _redoStack = <List<EditorItem>>[];
   int _pageNumber = 1;
   String? _selectedId;
+  EditorTool _currentTool = EditorTool.none;
   EditorItem? _gestureBase;
   Offset? _gestureStart;
+  bool _hasUnsavedChanges = false;
+  StreamSubscription<String>? _eventSub;
 
   @override
   void initState() {
     super.initState();
     _pdfController = PdfViewerController();
+    windowManager.addListener(this);
+    if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+      windowManager.setPreventClose(true);
+    }
+    _eventSub = globalEventController.stream.listen((event) {
+      if (!mounted) return;
+      if (event == 'save') _handleSave();
+      if (event == 'save_as') _handleSaveAs();
+      if (event == 'export') context.go('/editor/${widget.documentId}/export');
+    });
   }
 
   @override
   void dispose() {
+    _eventSub?.cancel();
+    windowManager.removeListener(this);
+    if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+      windowManager.setPreventClose(false);
+      windowManager.setTitle('StampDesk');
+    }
     _pdfController.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleSave() async {
+    final document = _document(ref.read(documentsControllerProvider));
+    if (document == null) return;
+    
+    // Save locally
+    showAppSnackBar(context, 'Draft saved locally');
+    setState(() => _hasUnsavedChanges = false);
+    
+    // Overwrite original if it exists
+    if (document.originalPath != null && File(document.originalPath!).existsSync()) {
+      try {
+        final path = await ref.read(pdfExportServiceProvider).exportStampedPdf(
+          documentRecord: document,
+          items: ref.read(editorItemsProvider(document.id)),
+          settings: ref.read(settingsControllerProvider),
+          fileName: null,
+        );
+        if (path != null) {
+           await File(path).copy(document.originalPath!);
+           showAppSnackBar(context, 'Saved to ${document.originalPath}');
+        }
+      } catch (e) {
+        showAppSnackBar(context, 'Save failed: $e');
+      }
+    } else {
+      _handleSaveAs();
+    }
+  }
+
+  Future<void> _handleSaveAs() async {
+    final document = _document(ref.read(documentsControllerProvider));
+    if (document == null) return;
+    
+    try {
+      final path = await ref.read(pdfExportServiceProvider).exportStampedPdf(
+        documentRecord: document,
+        items: ref.read(editorItemsProvider(document.id)),
+        settings: ref.read(settingsControllerProvider),
+        fileName: document.name,
+      );
+      if (path != null) {
+        showAppSnackBar(context, 'Saved to $path');
+        setState(() => _hasUnsavedChanges = false);
+      }
+    } catch (e) {
+      showAppSnackBar(context, 'Save As failed: $e');
+    }
+  }
+
+  @override
+  void onWindowClose() async {
+    if (!_hasUnsavedChanges) {
+      windowManager.destroy();
+      return;
+    }
+    final shouldClose = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Unsaved Changes'),
+        content: const Text('Do you want to save the changes before closing?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, 'cancel'), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, 'no'), child: const Text("Don't Save")),
+          FilledButton(onPressed: () => Navigator.pop(context, 'yes'), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (shouldClose == 'yes') {
+      await _handleSave();
+      windowManager.destroy();
+    } else if (shouldClose == 'no') {
+      windowManager.destroy();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final document = _document(ref.watch(documentsControllerProvider));
     if (document == null) {
+      if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+        windowManager.setTitle('StampDesk');
+      }
       return Scaffold(
         appBar: AppBar(title: const Text('PDF Editor')),
         body: const EmptyState(
@@ -58,6 +161,10 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> {
           message: 'The local record for this file is missing.',
         ),
       );
+    }
+    
+    if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+      windowManager.setTitle('StampDesk - ${document.name}');
     }
 
     final items = ref.watch(editorItemsProvider(document.id));
@@ -115,7 +222,19 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> {
               items: items.where((item) => item.pageNumber == _pageNumber).toList(),
               selectedId: _selectedId,
               onPageChanged: (page) => setState(() => _pageNumber = page),
-              onSelect: (id) => setState(() => _selectedId = id),
+              onSelect: (id) {
+                setState(() {
+                  _selectedId = id;
+                  if (id != null) {
+                    final item = items.firstWhere((i) => i.id == id);
+                    _currentTool = switch (item.kind) {
+                      EditorItemKind.image => item.stampAssetId != null ? EditorTool.stamp : EditorTool.image,
+                      EditorItemKind.text => EditorTool.text,
+                      EditorItemKind.date => EditorTool.date,
+                    };
+                  }
+                });
+              },
               onGestureStart: (item, point) => _beginItemGesture(document.id, item, point),
               onGestureUpdate: (item, details, size) => _updateItemGesture(document.id, item, details, size),
               onLongPress: (item, position) => _showItemMenu(context, document, item, position),
@@ -134,60 +253,109 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> {
                   ),
                   const VerticalDivider(width: 1),
                   Expanded(child: viewer),
-                  if (selected != null) ...[
-                    const VerticalDivider(width: 1),
-                    SizedBox(
-                      width: 320,
-                      child: _Inspector(
-                        item: selected,
-                        onChanged: (item) => _updateItem(document.id, item, record: false),
-                        onDuplicate: () => _duplicateItem(document.id, selected.id),
-                        onDelete: () => _deleteItem(document.id, selected.id),
-                        onBringForward: () => _bringForward(document.id, selected.id),
-                        onSendBackward: () => _sendBackward(document.id, selected.id),
-                        onCopyAllPages: () => _copyToAllPages(document, selected),
-                      ),
-                    ),
-                  ],
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOutCubic,
+                    child: _currentTool != EditorTool.none
+                        ? Row(
+                            children: [
+                              const VerticalDivider(width: 1),
+                              SizedBox(
+                                width: 320,
+                                child: _ToolPanel(
+                                  document: document,
+                                  pageNumber: _pageNumber,
+                                  currentTool: _currentTool,
+                                  selectedItem: selected,
+                                  onClose: () => setState(() {
+                                    _currentTool = EditorTool.none;
+                                    _selectedId = null;
+                                  }),
+                                  onAddItem: (item) {
+                                    _commit(document.id, [...ref.read(editorItemsProvider(document.id)), item]);
+                                    setState(() => _selectedId = item.id);
+                                  },
+                                  onUpdateItem: (item) => _updateItem(document.id, item, record: false),
+                                  onDuplicate: () => selected != null ? _duplicateItem(document.id, selected.id) : null,
+                                  onDelete: () => selected != null ? _deleteItem(document.id, selected.id) : null,
+                                  onBringForward: () => selected != null ? _bringForward(document.id, selected.id) : null,
+                                  onSendBackward: () => selected != null ? _sendBackward(document.id, selected.id) : null,
+                                  onCopyAllPages: () => selected != null ? _copyToAllPages(document, selected) : null,
+                                ),
+                              ),
+                            ],
+                          )
+                        : const SizedBox.shrink(),
+                  ),
                 ],
               );
             }
 
-            return Column(
+            return Stack(
               children: [
-                Expanded(child: viewer),
-                _PageStrip(
-                  pageCount: document.pageCount,
-                  selectedPage: _pageNumber,
-                  onSelect: (page) {
-                    _pdfController.jumpToPage(page);
-                    setState(() => _pageNumber = page);
-                  },
+                Column(
+                  children: [
+                    Expanded(child: viewer),
+                    _PageStrip(
+                      pageCount: document.pageCount,
+                      selectedPage: _pageNumber,
+                      onSelect: (page) {
+                        _pdfController.jumpToPage(page);
+                        setState(() => _pageNumber = page);
+                      },
+                    ),
+                  ],
+                ),
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOutCubic,
+                  left: 0,
+                  right: 0,
+                  bottom: _currentTool != EditorTool.none ? 0 : -400,
+                  child: SizedBox(
+                    height: 320,
+                    child: _ToolPanel(
+                      document: document,
+                      pageNumber: _pageNumber,
+                      currentTool: _currentTool,
+                      selectedItem: selected,
+                      compact: true,
+                      onClose: () => setState(() {
+                        _currentTool = EditorTool.none;
+                        _selectedId = null;
+                      }),
+                      onAddItem: (item) {
+                        _commit(document.id, [...ref.read(editorItemsProvider(document.id)), item]);
+                        setState(() => _selectedId = item.id);
+                      },
+                      onUpdateItem: (item) => _updateItem(document.id, item, record: false),
+                      onDuplicate: () => selected != null ? _duplicateItem(document.id, selected.id) : null,
+                      onDelete: () => selected != null ? _deleteItem(document.id, selected.id) : null,
+                      onBringForward: () => selected != null ? _bringForward(document.id, selected.id) : null,
+                      onSendBackward: () => selected != null ? _sendBackward(document.id, selected.id) : null,
+                      onCopyAllPages: () => selected != null ? _copyToAllPages(document, selected) : null,
+                    ),
+                  ),
                 ),
               ],
             );
           },
         ),
       ),
-      bottomNavigationBar: selected == null
-          ? _EditorActions(
-              onAddStamp: () => _showStampPicker(context, document.id),
-              onAddText: () => _showTextDialog(context, document.id),
-              onAddDate: () => _addDate(document.id),
-              onImportStamp: () => _importStamp(context),
-            )
-          : SafeArea(
-              child: _Inspector(
-                item: selected,
-                compact: true,
-                onChanged: (item) => _updateItem(document.id, item, record: false),
-                onDuplicate: () => _duplicateItem(document.id, selected.id),
-                onDelete: () => _deleteItem(document.id, selected.id),
-                onBringForward: () => _bringForward(document.id, selected.id),
-                onSendBackward: () => _sendBackward(document.id, selected.id),
-                onCopyAllPages: () => _copyToAllPages(document, selected),
-              ),
-            ),
+      bottomNavigationBar: _EditorActions(
+        currentTool: _currentTool,
+        onSelectTool: (tool) {
+          setState(() {
+            _currentTool = tool;
+            _selectedId = null;
+          });
+        },
+        canUndo: _undoStack.isNotEmpty,
+        canRedo: _redoStack.isNotEmpty,
+        onUndo: () => _undo(document.id),
+        onRedo: () => _redo(document.id),
+        onSave: () => showAppSnackBar(context, 'Draft saved locally'),
+      ),
     );
   }
 
@@ -214,6 +382,9 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> {
       _redoStack.clear();
     }
     await ref.read(editorItemsProvider(documentId).notifier).setItems(next);
+    if (mounted) {
+      setState(() => _hasUnsavedChanges = true);
+    }
   }
 
   Future<void> _updateItem(String documentId, EditorItem item, {bool record = true}) {
@@ -266,150 +437,6 @@ class _PdfEditorScreenState extends ConsumerState<PdfEditorScreen> {
     _undoStack.add(List<EditorItem>.from(current));
     await ref.read(editorItemsProvider(documentId).notifier).setItems(next);
     setState(() {});
-  }
-
-  Future<void> _showStampPicker(BuildContext context, String documentId) async {
-    final stamps = ref.read(stampsControllerProvider);
-    if (stamps.isEmpty) {
-      showAppSnackBar(context, 'Import a stamp first');
-      return;
-    }
-    final stamp = await showModalBottomSheet<StampAsset>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: GridView.builder(
-            shrinkWrap: true,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-            ),
-            itemCount: stamps.length,
-            itemBuilder: (context, index) {
-              final stamp = stamps[index];
-              return InkWell(
-                onTap: () => Navigator.pop(context, stamp),
-                borderRadius: BorderRadius.circular(16),
-                child: GlassPanel(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    children: [
-                      Expanded(child: Image.file(File(stamp.filePath), fit: BoxFit.contain)),
-                      Text(stamp.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-    if (stamp == null) return;
-    await ref.read(stampsControllerProvider.notifier).markUsed(stamp.id);
-    final item = EditorItem(
-      id: _newId(),
-      kind: EditorItemKind.image,
-      pageNumber: _pageNumber,
-      x: 0.32,
-      y: 0.36,
-      width: 0.28,
-      height: 0.12,
-      zIndex: _nextZ(documentId),
-      label: stamp.name,
-      stampAssetId: stamp.id,
-      filePath: stamp.filePath,
-    );
-    await _commit(documentId, [...ref.read(editorItemsProvider(documentId)), item]);
-    setState(() => _selectedId = item.id);
-  }
-
-  Future<void> _showTextDialog(BuildContext context, String documentId) async {
-    final controller = TextEditingController(text: 'Approved');
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add text'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Text'),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final text in AppConstants.quickText)
-                  ActionChip(
-                    label: Text(text),
-                    onPressed: () => controller.text = text,
-                  ),
-              ],
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text('Add')),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (result == null || result.trim().isEmpty) return;
-    final item = EditorItem(
-      id: _newId(),
-      kind: EditorItemKind.text,
-      pageNumber: _pageNumber,
-      x: 0.28,
-      y: 0.38,
-      width: 0.36,
-      height: 0.08,
-      zIndex: _nextZ(documentId),
-      label: result.trim(),
-      fontSize: 18,
-      bold: true,
-      colorValue: AppConstants.primary.toARGB32(),
-    );
-    await _commit(documentId, [...ref.read(editorItemsProvider(documentId)), item]);
-    setState(() => _selectedId = item.id);
-  }
-
-  Future<void> _addDate(String documentId) async {
-    final settings = ref.read(settingsControllerProvider);
-    if (!settings.addCurrentDate) {
-      showAppSnackBar(context, 'Turn on current date in Settings first');
-      return;
-    }
-    final item = EditorItem(
-      id: _newId(),
-      kind: EditorItemKind.date,
-      pageNumber: _pageNumber,
-      x: 0.34,
-      y: 0.48,
-      width: 0.28,
-      height: 0.06,
-      zIndex: _nextZ(documentId),
-      label: _formatDate(settings.dateFormat),
-      fontSize: settings.dateFontSize,
-      colorValue: settings.dateColorValue,
-    );
-    await _commit(documentId, [...ref.read(editorItemsProvider(documentId)), item]);
-    setState(() => _selectedId = item.id);
-  }
-
-  Future<void> _importStamp(BuildContext context) async {
-    try {
-      final stamp = await ref.read(stampsControllerProvider.notifier).importStamp('Custom');
-      if (context.mounted && stamp != null) showAppSnackBar(context, 'Imported ${stamp.name}');
-    } catch (error) {
-      if (context.mounted) showAppSnackBar(context, 'Could not import stamp: $error');
-    }
   }
 
   Future<void> _showItemMenu(BuildContext context, DocumentRecord document, EditorItem item, Offset position) async {
@@ -770,16 +797,22 @@ class _PageButton extends StatelessWidget {
 
 class _EditorActions extends StatelessWidget {
   const _EditorActions({
-    required this.onAddStamp,
-    required this.onAddText,
-    required this.onAddDate,
-    required this.onImportStamp,
+    required this.currentTool,
+    required this.onSelectTool,
+    required this.canUndo,
+    required this.canRedo,
+    required this.onUndo,
+    required this.onRedo,
+    required this.onSave,
   });
 
-  final VoidCallback onAddStamp;
-  final VoidCallback onAddText;
-  final VoidCallback onAddDate;
-  final VoidCallback onImportStamp;
+  final EditorTool currentTool;
+  final ValueChanged<EditorTool> onSelectTool;
+  final bool canUndo;
+  final bool canRedo;
+  final VoidCallback onUndo;
+  final VoidCallback onRedo;
+  final VoidCallback onSave;
 
   @override
   Widget build(BuildContext context) {
@@ -791,10 +824,60 @@ class _EditorActions extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _ToolButton(icon: Icons.approval_rounded, label: 'Stamp', onPressed: onAddStamp),
-              _ToolButton(icon: Icons.text_fields_rounded, label: 'Text', onPressed: onAddText),
-              _ToolButton(icon: Icons.today_rounded, label: 'Date', onPressed: onAddDate),
-              _ToolButton(icon: Icons.add_photo_alternate_rounded, label: 'Import', onPressed: onImportStamp),
+              _ToolButton(
+                icon: Icons.approval_rounded,
+                label: 'Stamp',
+                selected: currentTool == EditorTool.stamp,
+                onPressed: () => onSelectTool(EditorTool.stamp),
+              ),
+              _ToolButton(
+                icon: Icons.text_fields_rounded,
+                label: 'Text',
+                selected: currentTool == EditorTool.text,
+                onPressed: () => onSelectTool(EditorTool.text),
+              ),
+              _ToolButton(
+                icon: Icons.image_rounded,
+                label: 'Image',
+                selected: currentTool == EditorTool.image,
+                onPressed: () => onSelectTool(EditorTool.image),
+              ),
+              _ToolButton(
+                icon: Icons.today_rounded,
+                label: 'Date',
+                selected: currentTool == EditorTool.date,
+                onPressed: () => onSelectTool(EditorTool.date),
+              ),
+              _ToolButton(
+                icon: Icons.draw_rounded,
+                label: 'Signature',
+                selected: currentTool == EditorTool.signature,
+                onPressed: () => onSelectTool(EditorTool.signature),
+              ),
+              _ToolButton(
+                icon: Icons.category_rounded,
+                label: 'Shape',
+                selected: currentTool == EditorTool.shape,
+                onPressed: () => onSelectTool(EditorTool.shape),
+              ),
+              const SizedBox(width: 8),
+              Container(width: 1, height: 24, color: Theme.of(context).colorScheme.outlineVariant),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'Undo',
+                onPressed: canUndo ? onUndo : null,
+                icon: const Icon(Icons.undo_rounded),
+              ),
+              IconButton(
+                tooltip: 'Redo',
+                onPressed: canRedo ? onRedo : null,
+                icon: const Icon(Icons.redo_rounded),
+              ),
+              IconButton.filledTonal(
+                tooltip: 'Save',
+                onPressed: onSave,
+                icon: const Icon(Icons.save_rounded),
+              ),
             ],
           ),
         ),
@@ -808,26 +891,34 @@ class _ToolButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onPressed,
+    this.selected = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onPressed;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Tooltip(
       message: label,
-      child: IconButton.filledTonal(
+      child: IconButton(
         onPressed: onPressed,
+        style: IconButton.styleFrom(
+          backgroundColor: selected ? scheme.primary : null,
+          foregroundColor: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+        ),
         icon: Icon(icon),
       ),
     );
   }
+
 }
 
-class _Inspector extends StatelessWidget {
-  const _Inspector({
+class _ItemInspector extends StatelessWidget {
+  const _ItemInspector({
     required this.item,
     required this.onChanged,
     required this.onDuplicate,
@@ -835,6 +926,7 @@ class _Inspector extends StatelessWidget {
     required this.onBringForward,
     required this.onSendBackward,
     required this.onCopyAllPages,
+    required this.onClose,
     this.compact = false,
   });
 
@@ -845,6 +937,7 @@ class _Inspector extends StatelessWidget {
   final VoidCallback onBringForward;
   final VoidCallback onSendBackward;
   final VoidCallback onCopyAllPages;
+  final VoidCallback onClose;
   final bool compact;
 
   @override
@@ -860,6 +953,7 @@ class _Inspector extends StatelessWidget {
             ),
             IconButton(tooltip: 'Duplicate', onPressed: onDuplicate, icon: const Icon(Icons.copy_rounded)),
             IconButton(tooltip: 'Delete', onPressed: onDelete, icon: const Icon(Icons.delete_rounded)),
+            IconButton(tooltip: 'Close', onPressed: onClose, icon: const Icon(Icons.close_rounded)),
           ],
         ),
         _SliderRow(
@@ -1016,6 +1110,494 @@ class _SliderRow extends StatelessWidget {
             max == 1 ? '${(value * 100).round()}%' : value.toStringAsFixed(0),
             textAlign: TextAlign.end,
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ToolPanel extends ConsumerStatefulWidget {
+  const _ToolPanel({
+    required this.document,
+    required this.pageNumber,
+    required this.currentTool,
+    required this.selectedItem,
+    this.compact = false,
+    required this.onClose,
+    required this.onAddItem,
+    required this.onUpdateItem,
+    required this.onDuplicate,
+    required this.onDelete,
+    required this.onBringForward,
+    required this.onSendBackward,
+    required this.onCopyAllPages,
+  });
+
+  final DocumentRecord document;
+  final int pageNumber;
+  final EditorTool currentTool;
+  final EditorItem? selectedItem;
+  final bool compact;
+  final VoidCallback onClose;
+  final ValueChanged<EditorItem> onAddItem;
+  final ValueChanged<EditorItem> onUpdateItem;
+  final VoidCallback? onDuplicate;
+  final VoidCallback? onDelete;
+  final VoidCallback? onBringForward;
+  final VoidCallback? onSendBackward;
+  final VoidCallback? onCopyAllPages;
+
+  @override
+  ConsumerState<_ToolPanel> createState() => _ToolPanelState();
+}
+
+class _ToolPanelState extends ConsumerState<_ToolPanel> {
+  @override
+  Widget build(BuildContext context) {
+    if (widget.selectedItem != null) {
+      return _ItemInspector(
+        item: widget.selectedItem!,
+        compact: widget.compact,
+        onChanged: widget.onUpdateItem,
+        onDuplicate: widget.onDuplicate!,
+        onDelete: widget.onDelete!,
+        onBringForward: widget.onBringForward!,
+        onSendBackward: widget.onSendBackward!,
+        onCopyAllPages: widget.onCopyAllPages!,
+        onClose: widget.onClose,
+      );
+    }
+
+    Widget child = const SizedBox.shrink();
+    String title = '';
+    
+    switch (widget.currentTool) {
+      case EditorTool.stamp:
+        title = 'Add Stamp';
+        child = _StampPanel(onAdd: widget.onAddItem, pageNumber: widget.pageNumber, documentId: widget.document.id);
+        break;
+      case EditorTool.text:
+        title = 'Add Text';
+        child = _TextPanel(onAdd: widget.onAddItem, pageNumber: widget.pageNumber, documentId: widget.document.id);
+        break;
+      case EditorTool.image:
+        title = 'Add Image';
+        child = _ImagePanel(onAdd: widget.onAddItem, pageNumber: widget.pageNumber, documentId: widget.document.id);
+        break;
+      case EditorTool.date:
+        title = 'Add Date';
+        child = _DatePanel(onAdd: widget.onAddItem, pageNumber: widget.pageNumber, documentId: widget.document.id);
+        break;
+      case EditorTool.signature:
+        title = 'Add Signature';
+        child = const _StubPanel(label: 'Signature tool coming soon!', icon: Icons.draw_rounded);
+        break;
+      case EditorTool.shape:
+        title = 'Add Shape';
+        child = const _StubPanel(label: 'Shapes coming soon!', icon: Icons.category_rounded);
+        break;
+      case EditorTool.none:
+        return const SizedBox.shrink();
+    }
+
+    final body = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+          child: Row(
+            children: [
+              Expanded(child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold))),
+              IconButton(onPressed: widget.onClose, icon: const Icon(Icons.close_rounded)),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(child: child),
+      ],
+    );
+
+    if (widget.compact) {
+      return Material(
+        color: Theme.of(context).colorScheme.surface,
+        elevation: 10,
+        child: body,
+      );
+    }
+    return body;
+  }
+}
+
+class _StubPanel extends StatelessWidget {
+  const _StubPanel({required this.label, required this.icon});
+  final String label;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 48, color: Theme.of(context).colorScheme.outline),
+          const SizedBox(height: 16),
+          Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        ],
+      ),
+    );
+  }
+}
+
+class _StampPanel extends ConsumerWidget {
+  const _StampPanel({required this.onAdd, required this.pageNumber, required this.documentId});
+  final ValueChanged<EditorItem> onAdd;
+  final int pageNumber;
+  final String documentId;
+
+  int _nextZ(WidgetRef ref) {
+    final items = ref.read(editorItemsProvider(documentId));
+    if (items.isEmpty) return 1;
+    return items.map((item) => item.zIndex).reduce(math.max) + 1;
+  }
+  
+  String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final stamps = ref.watch(stampsControllerProvider);
+    if (stamps.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.inventory_2_outlined, size: 48),
+            const SizedBox(height: 16),
+            const Text('No stamps available'),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () async {
+                try {
+                  final stamp = await ref.read(stampsControllerProvider.notifier).importStamp('Custom');
+                  if (context.mounted && stamp != null) showAppSnackBar(context, 'Imported ${stamp.name}');
+                } catch (e) {
+                  if (context.mounted) showAppSnackBar(context, 'Could not import stamp: $e');
+                }
+              },
+              icon: const Icon(Icons.add_photo_alternate_rounded),
+              label: const Text('Import Stamp'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+          ),
+          itemCount: stamps.length,
+          itemBuilder: (context, index) {
+            final stamp = stamps[index];
+            return InkWell(
+              onTap: () async {
+                await ref.read(stampsControllerProvider.notifier).markUsed(stamp.id);
+                onAdd(EditorItem(
+                  id: _newId(),
+                  kind: EditorItemKind.image,
+                  pageNumber: pageNumber,
+                  x: 0.32,
+                  y: 0.36,
+                  width: 0.28,
+                  height: 0.12,
+                  zIndex: _nextZ(ref),
+                  label: stamp.name,
+                  stampAssetId: stamp.id,
+                  filePath: stamp.filePath,
+                ));
+              },
+              borderRadius: BorderRadius.circular(16),
+              child: GlassPanel(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  children: [
+                    Expanded(child: Image.file(File(stamp.filePath), fit: BoxFit.contain)),
+                    Text(stamp.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: () async {
+            try {
+              final stamp = await ref.read(stampsControllerProvider.notifier).importStamp('Custom');
+              if (context.mounted && stamp != null) showAppSnackBar(context, 'Imported ${stamp.name}');
+            } catch (e) {
+              if (context.mounted) showAppSnackBar(context, 'Could not import stamp: $e');
+            }
+          },
+          icon: const Icon(Icons.add_photo_alternate_rounded),
+          label: const Text('Import New Stamp'),
+        ),
+      ],
+    );
+  }
+}
+
+class _TextPanel extends ConsumerStatefulWidget {
+  const _TextPanel({required this.onAdd, required this.pageNumber, required this.documentId});
+  final ValueChanged<EditorItem> onAdd;
+  final int pageNumber;
+  final String documentId;
+
+  @override
+  ConsumerState<_TextPanel> createState() => _TextPanelState();
+}
+
+class _TextPanelState extends ConsumerState<_TextPanel> {
+  final _controller = TextEditingController(text: 'Approved');
+  bool _bold = true;
+  bool _italic = false;
+  bool _underline = false;
+  int _colorValue = AppConstants.primary.toARGB32();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+  
+  int _nextZ(WidgetRef ref) {
+    final items = ref.read(editorItemsProvider(widget.documentId));
+    if (items.isEmpty) return 1;
+    return items.map((item) => item.zIndex).reduce(math.max) + 1;
+  }
+  
+  String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        TextField(
+          controller: _controller,
+          decoration: const InputDecoration(labelText: 'Text Content'),
+          maxLines: 2,
+          minLines: 1,
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final text in AppConstants.quickText)
+              ActionChip(
+                label: Text(text),
+                onPressed: () => _controller.text = text,
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          children: [
+            FilterChip(
+              label: const Text('B'),
+              selected: _bold,
+              onSelected: (v) => setState(() => _bold = v),
+            ),
+            FilterChip(
+              label: const Text('I'),
+              selected: _italic,
+              onSelected: (v) => setState(() => _italic = v),
+            ),
+            FilterChip(
+              label: const Text('U'),
+              selected: _underline,
+              onSelected: (v) => setState(() => _underline = v),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final color in [AppConstants.primary, AppConstants.secondary, AppConstants.danger, AppConstants.success, Colors.black])
+              InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => setState(() => _colorValue = color.toARGB32()),
+                child: CircleAvatar(
+                  radius: 16,
+                  backgroundColor: color,
+                  child: _colorValue == color.toARGB32() ? const Icon(Icons.check_rounded, color: Colors.white, size: 16) : null,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          onPressed: () {
+            if (_controller.text.trim().isEmpty) return;
+            widget.onAdd(EditorItem(
+              id: _newId(),
+              kind: EditorItemKind.text,
+              pageNumber: widget.pageNumber,
+              x: 0.28,
+              y: 0.38,
+              width: 0.36,
+              height: 0.08,
+              zIndex: _nextZ(ref),
+              label: _controller.text.trim(),
+              fontSize: 18,
+              bold: _bold,
+              italic: _italic,
+              underline: _underline,
+              colorValue: _colorValue,
+            ));
+          },
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Apply'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DatePanel extends ConsumerStatefulWidget {
+  const _DatePanel({required this.onAdd, required this.pageNumber, required this.documentId});
+  final ValueChanged<EditorItem> onAdd;
+  final int pageNumber;
+  final String documentId;
+
+  @override
+  ConsumerState<_DatePanel> createState() => _DatePanelState();
+}
+
+class _DatePanelState extends ConsumerState<_DatePanel> {
+  DateTime _date = DateTime.now();
+
+  int _nextZ(WidgetRef ref) {
+    final items = ref.read(editorItemsProvider(widget.documentId));
+    if (items.isEmpty) return 1;
+    return items.map((item) => item.zIndex).reduce(math.max) + 1;
+  }
+  
+  String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+
+  String _formatDate(String pattern) {
+    return switch (pattern) {
+      'MM/DD/YYYY' => DateFormat('MM/dd/yyyy').format(_date),
+      'YYYY-MM-DD' => DateFormat('yyyy-MM-dd').format(_date),
+      _ => DateFormat('dd/MM/yyyy').format(_date),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(settingsControllerProvider);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Selected Date'),
+          subtitle: Text(_formatDate(settings.dateFormat)),
+          trailing: IconButton(
+            icon: const Icon(Icons.edit_calendar_rounded),
+            onPressed: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _date,
+                firstDate: DateTime(2000),
+                lastDate: DateTime(2100),
+              );
+              if (picked != null) setState(() => _date = picked);
+            },
+          ),
+        ),
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          onPressed: () {
+            widget.onAdd(EditorItem(
+              id: _newId(),
+              kind: EditorItemKind.date,
+              pageNumber: widget.pageNumber,
+              x: 0.34,
+              y: 0.48,
+              width: 0.28,
+              height: 0.06,
+              zIndex: _nextZ(ref),
+              label: _formatDate(settings.dateFormat),
+              fontSize: settings.dateFontSize,
+              colorValue: settings.dateColorValue,
+            ));
+          },
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Apply'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ImagePanel extends ConsumerWidget {
+  const _ImagePanel({required this.onAdd, required this.pageNumber, required this.documentId});
+  final ValueChanged<EditorItem> onAdd;
+  final int pageNumber;
+  final String documentId;
+
+  int _nextZ(WidgetRef ref) {
+    final items = ref.read(editorItemsProvider(documentId));
+    if (items.isEmpty) return 1;
+    return items.map((item) => item.zIndex).reduce(math.max) + 1;
+  }
+  
+  String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Icon(Icons.image_outlined, size: 64, color: Colors.grey),
+        const SizedBox(height: 16),
+        const Text(
+          'Add a custom image to the document. This is not saved to your stamps collection.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          onPressed: () async {
+            final file = await FilePicker.pickFile(
+              type: FileType.custom,
+              allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
+            );
+            if (file != null && file.path != null) {
+              onAdd(EditorItem(
+                id: _newId(),
+                kind: EditorItemKind.image,
+                pageNumber: pageNumber,
+                x: 0.32,
+                y: 0.36,
+                width: 0.36,
+                height: 0.20,
+                zIndex: _nextZ(ref),
+                label: 'Image',
+                filePath: file.path,
+              ));
+            }
+          },
+          icon: const Icon(Icons.add_photo_alternate_rounded),
+          label: const Text('Pick Image'),
         ),
       ],
     );

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:desktop_drop/desktop_drop.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/snackbars.dart';
@@ -18,14 +19,26 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final documents = ref.watch(documentsControllerProvider);
     final stamps = ref.watch(stampsControllerProvider);
-    final recentDocuments = documents.take(4).toList();
+    final recentDocuments = documents.toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final displayDocuments = recentDocuments.take(20).toList();
     final recentStamps = stamps.take(6).toList();
     final textTheme = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
 
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
+      child: DropTarget(
+        onDragDone: (detail) async {
+          if (detail.files.isEmpty) return;
+          for (final file in detail.files) {
+            final document = await ref.read(documentsControllerProvider.notifier).importFile(file.path);
+            if (context.mounted && document != null) {
+              context.go('/editor/${document.id}');
+              break;
+            }
+          }
+        },
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
         children: [
           Row(
             children: [
@@ -67,6 +80,12 @@ class HomeScreen extends ConsumerWidget {
                     onTap: () => _importDocx(context, ref),
                   ),
                   _HomeAction(
+                    icon: Icons.image_rounded,
+                    title: 'Open Image',
+                    color: AppConstants.primary, // or another color if you prefer, maybe AppConstants.accent but it's used
+                    onTap: () => _importImage(context, ref),
+                  ),
+                  _HomeAction(
                     icon: Icons.approval_rounded,
                     title: 'My Stamps',
                     color: AppConstants.accent,
@@ -97,12 +116,12 @@ class HomeScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 12),
-          if (recentDocuments.isEmpty)
+          if (displayDocuments.isEmpty)
             const GlassPanel(
               child: Text('Open a PDF or DOCX to see it here.'),
             )
           else
-            ...recentDocuments.map(
+            ...displayDocuments.map(
               (document) => Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: _DocumentTile(document: document),
@@ -145,6 +164,7 @@ class HomeScreen extends ConsumerWidget {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -165,6 +185,16 @@ class HomeScreen extends ConsumerWidget {
       context.go('/editor/${document.id}');
     } catch (error) {
       if (context.mounted) showAppSnackBar(context, 'Could not convert DOCX: $error');
+    }
+  }
+
+  Future<void> _importImage(BuildContext context, WidgetRef ref) async {
+    try {
+      final document = await ref.read(documentsControllerProvider.notifier).importImage();
+      if (!context.mounted || document == null) return;
+      context.go('/editor/${document.id}');
+    } catch (error) {
+      if (context.mounted) showAppSnackBar(context, 'Could not open image: $error');
     }
   }
 }
@@ -244,7 +274,11 @@ class _DocumentTile extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              document.sourceType == 'docx' ? Icons.article_rounded : Icons.picture_as_pdf_rounded,
+              document.sourceType == 'docx' 
+                  ? Icons.article_rounded 
+                  : document.sourceType == 'image'
+                      ? Icons.image_rounded
+                      : Icons.picture_as_pdf_rounded,
               color: scheme.primary,
             ),
             const SizedBox(width: 12),

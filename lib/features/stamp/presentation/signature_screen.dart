@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/utils/snackbars.dart';
 import '../../../core/widgets/glass_panel.dart';
@@ -27,6 +28,11 @@ class _SignatureScreenState extends ConsumerState<SignatureScreen> {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Back',
+          onPressed: () => context.go('/stamps'),
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
         title: const Text('Draw Signature'),
         actions: [
           IconButton(

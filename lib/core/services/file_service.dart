@@ -19,6 +19,15 @@ class FileService {
 
   final Uuid _uuid;
 
+  Future<DocumentRecord?> pickDocument() async {
+    final file = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tiff'],
+    );
+    if (file == null || file.path == null) return null;
+    return importFile(file.path!);
+  }
+
   Future<DocumentRecord?> pickPdf() async {
     final file = await FilePicker.pickFile(
       type: FileType.custom,
@@ -82,6 +91,99 @@ class FileService {
     );
   }
 
+  Future<DocumentRecord?> pickImage() async {
+    final file = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: ['png', 'jpg', 'jpeg'],
+    );
+    if (file == null) return null;
+
+    final bytes = await _platformFileBytes(file);
+    if (bytes == null) {
+      throw const FileSystemException('Unable to read selected image');
+    }
+
+    final id = _uuid.v4();
+    final pdfBytes = _imageToPdf(file.name, bytes);
+    final destination = await _documentFile(id, '${p.basenameWithoutExtension(file.name)}.pdf');
+    await destination.writeAsBytes(pdfBytes, flush: true);
+    final original = await _originalFile(id, file.name);
+    await original.writeAsBytes(bytes, flush: true);
+    final now = DateTime.now();
+
+    return DocumentRecord(
+      id: id,
+      name: p.basenameWithoutExtension(file.name),
+      originalPath: original.path,
+      localPath: destination.path,
+      sourceType: 'image',
+      pageCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+
+  Future<DocumentRecord?> importFile(String path) async {
+    final file = File(path);
+    if (!file.existsSync()) return null;
+
+    final bytes = await file.readAsBytes();
+    final name = p.basename(path);
+    final ext = p.extension(path).toLowerCase();
+
+    final id = _uuid.v4();
+    final now = DateTime.now();
+
+    if (ext == '.pdf') {
+      final destination = await _documentFile(id, name);
+      await destination.writeAsBytes(bytes, flush: true);
+      return DocumentRecord(
+        id: id,
+        name: p.basenameWithoutExtension(name),
+        originalPath: path,
+        localPath: destination.path,
+        sourceType: 'pdf',
+        pageCount: _pdfPageCount(bytes),
+        createdAt: now,
+        updatedAt: now,
+      );
+    } else if (ext == '.docx') {
+      final paragraphs = _extractDocxParagraphs(bytes);
+      final pdfBytes = _docxTextToPdf(name, paragraphs);
+      final destination = await _documentFile(id, '${p.basenameWithoutExtension(name)}.pdf');
+      await destination.writeAsBytes(pdfBytes, flush: true);
+      final original = await _originalFile(id, name);
+      await original.writeAsBytes(bytes, flush: true);
+      return DocumentRecord(
+        id: id,
+        name: p.basenameWithoutExtension(name),
+        originalPath: original.path,
+        localPath: destination.path,
+        sourceType: 'docx',
+        pageCount: _pdfPageCount(pdfBytes),
+        createdAt: now,
+        updatedAt: now,
+      );
+    } else if (['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.tiff'].contains(ext)) {
+      final pdfBytes = _imageToPdf(name, bytes);
+      final destination = await _documentFile(id, '${p.basenameWithoutExtension(name)}.pdf');
+      await destination.writeAsBytes(pdfBytes, flush: true);
+      final original = await _originalFile(id, name);
+      await original.writeAsBytes(bytes, flush: true);
+      return DocumentRecord(
+        id: id,
+        name: p.basenameWithoutExtension(name),
+        originalPath: original.path,
+        localPath: destination.path,
+        sourceType: 'image',
+        pageCount: 1,
+        createdAt: now,
+        updatedAt: now,
+      );
+    }
+    return null;
+  }
+
   Future<StampAsset?> pickStampImage({required String category}) async {
     final file = await FilePicker.pickFile(
       type: FileType.custom,
@@ -137,10 +239,21 @@ class FileService {
     );
   }
 
-  Future<File> exportFile(String name) async {
+  Future<File?> exportFile(String name, {String? defaultExt, List<String>? allowedExtensions}) async {
     final downloads = await getDownloadsDirectory();
     final directory = downloads ?? await _ensureSubdirectory('exports');
-    return File(p.join(directory.path, _safeFileName(name)));
+    
+    final path = await FilePicker.saveFile(
+      dialogTitle: 'Export Stamped Document',
+      fileName: _safeFileName(name),
+      initialDirectory: directory.path,
+      type: FileType.custom,
+      allowedExtensions: allowedExtensions ?? ['pdf'],
+      bytes: Uint8List(0),
+    );
+    
+    if (path == null) return null;
+    return File(path);
   }
 
   Future<Directory?> downloadsDirectory() async {
@@ -173,7 +286,7 @@ class FileService {
   }
 
   Future<Directory> _ensureSubdirectory(String name) async {
-    final root = await getApplicationDocumentsDirectory();
+    final root = await getApplicationSupportDirectory();
     final directory = Directory(p.join(root.path, 'StampDesk', name));
     if (!directory.existsSync()) {
       await directory.create(recursive: true);
@@ -259,6 +372,39 @@ class FileService {
       y += 8;
     }
 
+    final bytes = document.saveSync();
+    document.dispose();
+    return bytes;
+  }
+
+  List<int> _imageToPdf(String title, Uint8List imageBytes) {
+    final document = PdfDocument();
+    document.documentInformation.title = p.basenameWithoutExtension(title);
+    final image = PdfBitmap(imageBytes);
+    
+    final page = document.pages.add();
+    final pageSize = page.getClientSize();
+    
+    final double imageWidth = image.width.toDouble();
+    final double imageHeight = image.height.toDouble();
+    double drawWidth = pageSize.width;
+    double drawHeight = (imageHeight / imageWidth) * drawWidth;
+    
+    if (drawHeight > pageSize.height) {
+      drawHeight = pageSize.height;
+      drawWidth = (imageWidth / imageHeight) * drawHeight;
+    }
+    
+    page.graphics.drawImage(
+      image,
+      Rect.fromLTWH(
+        (pageSize.width - drawWidth) / 2,
+        (pageSize.height - drawHeight) / 2,
+        drawWidth,
+        drawHeight,
+      ),
+    );
+    
     final bytes = document.saveSync();
     document.dispose();
     return bytes;
